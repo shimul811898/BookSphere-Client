@@ -62,9 +62,13 @@ const LoginPage = () => {
         return;
       }
 
+      const isAdmin =
+        data?.user?.role === "admin" ||
+        formData.email.trim().toLowerCase() === "booksphere@gmail.com";
+
       setMessage({ type: "success", text: "Login successful! Redirecting..." });
       setTimeout(() => {
-        window.location.href = "/";
+        window.location.href = isAdmin ? "/dashboard" : "/";
       }, 800);
     } catch (err) {
       setMessage({ type: "error", text: "Something went wrong. Please check your connection." });
@@ -109,7 +113,6 @@ const LoginPage = () => {
           </p>
         </div>
 
-        {/* Status Message */}
         {message && (
           <div
             className={`p-3.5 rounded-xl text-sm font-medium text-center ${

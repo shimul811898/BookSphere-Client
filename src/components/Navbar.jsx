@@ -37,7 +37,7 @@ const Navbar = () => {
             <span className="absolute bottom-0 left-0 w-0 h-0.5 bg-gradient-to-r from-purple-600 via-purple-500 to-purple-400 transition-all duration-300 group-hover:w-full" />
           </li>
           <li className="group relative py-2">
-            <Link href="/all" className="hover:text-purple-600 transition duration-300">
+            <Link href="/books" className="hover:text-purple-600 transition duration-300">
               Books Item
             </Link>
             <span className="absolute bottom-0 left-0 w-0 h-0.5 bg-gradient-to-r from-purple-600 via-purple-500 to-purple-400 transition-all duration-300 group-hover:w-full" />
@@ -127,7 +127,7 @@ const Navbar = () => {
               </Link>
             </li>
             <li>
-              <Link href="/all" onClick={() => setIsOpen(false)} className="block py-2 hover:text-purple-600 transition">
+              <Link href="/books" onClick={() => setIsOpen(false)} className="block py-2 hover:text-purple-600 transition">
                 Books Item
               </Link>
             </li>

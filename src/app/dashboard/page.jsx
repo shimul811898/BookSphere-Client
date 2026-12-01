@@ -1,13 +1,21 @@
 "use client";
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { authClient } from "@/lib/auth-client";
+import AdminDashboard from "@/components/AdminDashboard";
 import {
   HiOutlineUser,
   HiOutlinePencilAlt,
   HiOutlineX,
   HiOutlineLogout,
+  HiOutlineBookOpen,
+  HiOutlineCalendar,
+  HiOutlineClock,
+  HiOutlineLockClosed,
+  HiOutlineArrowRight,
+  HiOutlineCheckCircle,
+  HiStar,
 } from "react-icons/hi";
 import { FaBookReader } from "react-icons/fa";
 
@@ -19,20 +27,116 @@ const DashboardPage = () => {
   const [editName, setEditName] = useState("");
   const [editImage, setEditImage] = useState("");
   const [isUpdating, setIsUpdating] = useState(false);
-  const [statusMsg, setStatusMsg] = useState(null);
 
+  // Private collected books state
+  const [collectedBooks, setCollectedBooks] = useState([]);
+  const [loadingBooks, setLoadingBooks] = useState(true);
+  const [returningId, setReturningId] = useState(null);
+  const [toastMessage, setToastMessage] = useState(null);
+
+  // Return + Rating modal state
+  const [returnModalItem, setReturnModalItem] = useState(null);
+  const [returnRating, setReturnRating] = useState(5);
+  const [hoverRating, setHoverRating] = useState(0);
+  const [returnReview, setReturnReview] = useState("");
+
+  // Filter tabs: "all" | "active" | "returned"
+  const [activeTab, setActiveTab] = useState("all");
+
+  const isAdmin = user?.role === "admin" || user?.email === "booksphere@gmail.com";
+
+  const fetchMyBorrows = async () => {
+    if (!user?.email || isAdmin) return;
+    setLoadingBooks(true);
+    try {
+      const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
+      let res;
+      try {
+        res = await fetch(`${apiUrl}/borrows?email=${encodeURIComponent(user.email)}`);
+      } catch {
+        res = await fetch(`http://localhost:5001/borrows?email=${encodeURIComponent(user.email)}`);
+      }
+
+      if (res.ok) {
+        const data = await res.json();
+        setCollectedBooks(Array.isArray(data) ? data : []);
+      } else {
+        setCollectedBooks([]);
+      }
+    } catch (err) {
+      console.error("Failed to load user collected books:", err);
+    } finally {
+      setLoadingBooks(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchMyBorrows();
+  }, [user?.email]);
+
+  const handleOpenReturnModal = (item) => {
+    setReturnModalItem(item);
+    setReturnRating(5);
+    setHoverRating(0);
+    setReturnReview("");
+  };
+
+  const handleReturnBook = async (e) => {
+    if (e) e.preventDefault();
+    if (!returnModalItem) return;
+
+    const borrowId = returnModalItem._id;
+    setReturningId(borrowId);
+    try {
+      const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
+      let res;
+      const payload = {
+        userEmail: user?.email,
+        userImage: user?.image || "",
+        rating: returnRating,
+        review: returnReview.trim(),
+      };
+
+      try {
+        res = await fetch(`${apiUrl}/borrows/${borrowId}/return`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+      } catch {
+        res = await fetch(`http://localhost:5001/borrows/${borrowId}/return`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+      }
+
+      const result = await res.json();
+      if (res.ok) {
+        setReturnModalItem(null);
+        setToastMessage(`Book returned with ★ ${returnRating}/5 rating!`);
+        setTimeout(() => setToastMessage(null), 3500);
+        await fetchMyBorrows();
+      } else {
+        alert(result.message || "Failed to return book");
+      }
+    } catch (err) {
+      console.error("Return error:", err);
+      alert("Error contacting server to return book.");
+    } finally {
+      setReturningId(null);
+    }
+  };
 
   const handleOpenEdit = () => {
     setEditName(user?.name || "");
     setEditImage(user?.image || "");
-    setStatusMsg(null);
     setIsEditModalOpen(true);
   };
 
   const handleUpdateProfile = async (e) => {
     e.preventDefault();
     setIsUpdating(true);
-    setStatusMsg(null);
 
     try {
       if (typeof authClient.updateUser === "function") {
@@ -41,14 +145,12 @@ const DashboardPage = () => {
           image: editImage,
         });
       }
-      setStatusMsg({ type: "success", text: "Profile updated successfully!" });
       setTimeout(() => {
         setIsEditModalOpen(false);
         window.location.reload();
       }, 700);
     } catch (err) {
       console.error(err);
-      setStatusMsg({ type: "error", text: "Failed to update profile. Please try again." });
     } finally {
       setIsUpdating(false);
     }
@@ -63,10 +165,33 @@ const DashboardPage = () => {
     }
   };
 
+  // Filtered books
+  const activeBorrows = collectedBooks.filter((b) => b.status !== "Returned");
+  const returnedBorrows = collectedBooks.filter((b) => b.status === "Returned");
+
+  const displayedBooks =
+    activeTab === "active"
+      ? activeBorrows
+      : activeTab === "returned"
+      ? returnedBorrows
+      : collectedBooks;
+
+  if (!isPending && user && isAdmin) {
+    return <AdminDashboard user={user} />;
+  }
+
   return (
     <div className="min-h-screen bg-slate-50/70 py-10 px-4 sm:px-6 lg:px-8">
       <div className="max-w-7xl mx-auto space-y-8">
         
+        {/* Toast Notification */}
+        {toastMessage && (
+          <div className="fixed top-6 right-6 z-50 p-4 bg-emerald-600 text-white rounded-2xl shadow-xl flex items-center gap-2 text-sm font-bold animate-fadeIn">
+            <HiOutlineCheckCircle className="w-5 h-5 text-emerald-200" />
+            <span>{toastMessage}</span>
+          </div>
+        )}
+
         {isPending ? (
           <div className="flex flex-col items-center justify-center py-24 space-y-3">
             <div className="w-12 h-12 border-4 border-purple-200 border-t-purple-600 rounded-full animate-spin" />
@@ -80,7 +205,7 @@ const DashboardPage = () => {
             <div className="space-y-1">
               <h2 className="text-2xl font-bold text-slate-800">Sign in Required</h2>
               <p className="text-slate-500 text-sm">
-                Please sign in to access your BookSphere dashboard and personalized reading stats.
+                Please sign in to access your BookSphere dashboard and view your collected books.
               </p>
             </div>
             <div className="pt-2 flex flex-col sm:flex-row gap-3 justify-center">
@@ -99,9 +224,8 @@ const DashboardPage = () => {
             </div>
           </div>
         ) : (
-         
           <>
-          
+            {/* Top User Profile Banner */}
             <div className="relative overflow-hidden bg-gradient-to-r from-purple-600 via-purple-500 to-purple-400 rounded-3xl p-6 sm:p-8 text-white shadow-xl">
               <div className="absolute -top-16 -right-16 w-64 h-64 bg-white/10 rounded-full blur-2xl pointer-events-none" />
               <div className="absolute -bottom-16 -left-16 w-64 h-64 bg-purple-900/20 rounded-full blur-2xl pointer-events-none" />
@@ -130,7 +254,7 @@ const DashboardPage = () => {
                         {user.name}
                       </h1>
                       <span className="px-3 py-0.5 rounded-full text-xs font-semibold bg-white/20 backdrop-blur-md border border-white/30 text-yellow-200">
-                        Scholar Member
+                        Library Member
                       </span>
                     </div>
                     <p className="text-purple-100 text-sm">{user.email}</p>
@@ -162,17 +286,231 @@ const DashboardPage = () => {
               </div>
             </div>
 
-           
-          
+            {/* Private Collected Books Section */}
+            <div className="space-y-6">
+              
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-4">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <HiOutlineBookOpen className="w-6 h-6 text-purple-600" />
+                    <h2 className="text-xl sm:text-2xl font-bold text-slate-800">
+                      My Collected Books
+                    </h2>
+                  </div>
+                  <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-1">
+                    <HiOutlineLockClosed className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>Library Account ({user.email}) &bull; duplicate borrowings are prevented</span>
+                  </p>
+                </div>
+
+                <Link
+                  href="/books"
+                  className="inline-flex items-center gap-1.5 text-xs font-bold text-purple-600 hover:text-purple-800 transition"
+                >
+                  <span>Browse More Books</span>
+                  <HiOutlineArrowRight className="w-3.5 h-3.5" />
+                </Link>
+              </div>
+
+              {/* Filter Tabs */}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  onClick={() => setActiveTab("all")}
+                  className={`px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+                    activeTab === "all"
+                      ? "bg-purple-600 text-white shadow"
+                      : "bg-white text-slate-600 hover:bg-slate-100 border border-slate-200"
+                  }`}
+                >
+                  All ({collectedBooks.length})
+                </button>
+                <button
+                  onClick={() => setActiveTab("active")}
+                  className={`px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+                    activeTab === "active"
+                      ? "bg-purple-600 text-white shadow"
+                      : "bg-white text-slate-600 hover:bg-slate-100 border border-slate-200"
+                  }`}
+                >
+                  Currently Borrowed ({activeBorrows.length})
+                </button>
+                <button
+                  onClick={() => setActiveTab("returned")}
+                  className={`px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+                    activeTab === "returned"
+                      ? "bg-purple-600 text-white shadow"
+                      : "bg-white text-slate-600 hover:bg-slate-100 border border-slate-200"
+                  }`}
+                >
+                  Returned ({returnedBorrows.length})
+                </button>
+              </div>
+
+              {/* Loading State */}
+              {loadingBooks ? (
+                <div className="flex justify-center items-center py-16">
+                  <div className="w-8 h-8 border-4 border-purple-200 border-t-purple-600 rounded-full animate-spin" />
+                </div>
+              ) : displayedBooks.length === 0 ? (
+                /* Empty State */
+                <div className="bg-white rounded-3xl p-10 border border-slate-100 shadow-sm text-center space-y-3 max-w-lg mx-auto">
+                  <div className="w-14 h-14 bg-purple-50 text-purple-600 rounded-2xl flex items-center justify-center mx-auto text-2xl">
+                    <HiOutlineBookOpen />
+                  </div>
+                  <h3 className="font-bold text-slate-800 text-lg">
+                    {activeTab === "returned" ? "No Returned Books" : "No Books Found"}
+                  </h3>
+                  <p className="text-slate-500 text-xs">
+                    {activeTab === "active"
+                      ? "You currently have no active borrowed books. All books are returned!"
+                      : "You have not collected any books in this category."}
+                  </p>
+                  <div className="pt-2">
+                    <Link
+                      href="/books"
+                      className="inline-block px-5 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs shadow transition"
+                    >
+                      Browse Books Item
+                    </Link>
+                  </div>
+                </div>
+              ) : (
+                /* Collected Books Grid */
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                  {displayedBooks.map((item) => {
+                    const isReturned = item.status === "Returned";
+
+                    return (
+                      <div
+                        key={item._id}
+                        className={`bg-white rounded-2xl p-5 border shadow-sm hover:shadow-md transition flex flex-col justify-between space-y-4 ${
+                          isReturned ? "border-slate-200 bg-slate-50/50 opacity-85" : "border-slate-100"
+                        }`}
+                      >
+                        <div className="flex gap-4 items-start">
+                          {/* Book Image */}
+                          <div className="relative w-20 h-28 bg-slate-100 rounded-xl overflow-hidden shrink-0 border border-slate-200">
+                            {item.bookImage ? (
+                              <Image
+                                src={item.bookImage}
+                                alt={item.bookTitle || "Book"}
+                                fill
+                                unoptimized
+                                className="object-cover"
+                              />
+                            ) : (
+                              <div className="w-full h-full flex items-center justify-center text-slate-400 text-[10px] text-center p-1">
+                                No Cover
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Title and details */}
+                          <div className="space-y-1.5 flex-1">
+                            <span
+                              className={`inline-block px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider ${
+                                isReturned
+                                  ? "bg-slate-200 text-slate-700"
+                                  : "bg-emerald-100 text-emerald-800"
+                              }`}
+                            >
+                              {isReturned ? "Returned" : "Active Borrow"}
+                            </span>
+                            <h4 className="font-bold text-slate-800 text-sm line-clamp-2" title={item.bookTitle}>
+                              {item.bookTitle}
+                            </h4>
+                            {item.memberId && (
+                              <p className="text-[11px] text-slate-500">
+                                ID: <span className="font-semibold text-slate-700">{item.memberId}</span>
+                              </p>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Dates Box */}
+                        <div className="p-3 bg-purple-50/60 rounded-xl border border-purple-100 space-y-1.5 text-xs">
+                          <div className="flex items-center justify-between text-slate-600">
+                            <span className="flex items-center gap-1 text-[11px]">
+                              <HiOutlineCalendar className="w-3.5 h-3.5 text-purple-600" />
+                              Collected:
+                            </span>
+                            <span className="font-semibold text-slate-800">{item.borrowDate}</span>
+                          </div>
+
+                          {isReturned ? (
+                            <div className="space-y-1 pt-1 border-t border-purple-200/60">
+                              <div className="flex items-center justify-between text-emerald-700 font-semibold">
+                                <span className="flex items-center gap-1 text-[11px]">
+                                  <HiOutlineCheckCircle className="w-3.5 h-3.5 text-emerald-600" />
+                                  Returned:
+                                </span>
+                                <span className="text-xs font-bold">{item.returnedAt || "Completed"}</span>
+                              </div>
+                              {item.userRating && (
+                                <div className="flex items-center justify-between text-amber-600 font-semibold">
+                                  <span className="text-[11px]">Your Rating:</span>
+                                  <span className="text-xs font-bold">★ {item.userRating} / 5</span>
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="flex items-center justify-between pt-1 border-t border-purple-200/60">
+                              <span className="flex items-center gap-1 text-[11px] font-bold text-purple-900">
+                                <HiOutlineClock className="w-3.5 h-3.5 text-red-500" />
+                                Return By:
+                              </span>
+                              <span className="font-extrabold text-red-600 bg-white px-2 py-0.5 rounded border border-red-200 shadow-2xs">
+                                {item.returnDate}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Actions: Return Book or View Details */}
+                        <div className="pt-2 flex items-center justify-between gap-2 border-t border-slate-100">
+                          {item.bookId ? (
+                            <Link
+                              href={`/books/${item.bookId}`}
+                              className="text-xs font-semibold text-purple-600 hover:text-purple-800 transition"
+                            >
+                              View Book &rarr;
+                            </Link>
+                          ) : <span />}
+
+                          {!isReturned ? (
+                            <button
+                              onClick={() => handleOpenReturnModal(item)}
+                              disabled={returningId === item._id}
+                              className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-sm transition active:scale-95 disabled:opacity-50 cursor-pointer"
+                            >
+                              {returningId === item._id ? "Returning..." : "Return Book"}
+                            </button>
+                          ) : (
+                            item.bookId && (
+                              <Link
+                                href={`/books/${item.bookId}`}
+                                className="px-3.5 py-1.5 rounded-lg bg-purple-100 hover:bg-purple-200 text-purple-700 font-bold text-xs transition"
+                              >
+                                Borrow Again &rarr;
+                              </Link>
+                            )
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </>
         )}
 
       </div>
 
+      {/* Edit Profile Modal */}
       {isEditModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm animate-fadeIn">
           <div className="bg-white rounded-3xl w-full max-w-md p-6 sm:p-8 shadow-2xl border border-slate-100 space-y-5 relative">
-            
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="text-lg font-bold text-slate-900">Update Profile</h3>
               <button
@@ -182,8 +520,6 @@ const DashboardPage = () => {
                 <HiOutlineX className="w-5 h-5" />
               </button>
             </div>
-
-        
 
             <form onSubmit={handleUpdateProfile} className="space-y-4">
               <div>
@@ -230,10 +566,95 @@ const DashboardPage = () => {
                 </button>
               </div>
             </form>
-
           </div>
         </div>
       )}
+
+      {/* Return & Rate Book Modal */}
+      {returnModalItem && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm animate-fadeIn">
+          <div className="bg-white rounded-3xl w-full max-w-md p-6 sm:p-8 shadow-2xl border border-slate-100 space-y-5 relative">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-lg font-bold text-slate-900">Return & Rate Book</h3>
+                <p className="text-xs text-slate-500 line-clamp-1">{returnModalItem.bookTitle}</p>
+              </div>
+              <button
+                onClick={() => setReturnModalItem(null)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition cursor-pointer"
+              >
+                <HiOutlineX className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleReturnBook} className="space-y-5">
+              <div className="text-center space-y-3 py-2">
+                <p className="text-sm font-semibold text-slate-700">
+                  How would you rate this book?
+                </p>
+
+                <div className="flex items-center justify-center gap-2">
+                  {[1, 2, 3, 4, 5].map((star) => {
+                    const active = star <= (hoverRating || returnRating);
+                    return (
+                      <button
+                        key={star}
+                        type="button"
+                        onClick={() => setReturnRating(star)}
+                        onMouseEnter={() => setHoverRating(star)}
+                        onMouseLeave={() => setHoverRating(0)}
+                        className="p-1 transition-transform hover:scale-110 cursor-pointer focus:outline-none"
+                        aria-label={`Rate ${star} stars`}
+                      >
+                        <HiStar
+                          className={`w-9 h-9 transition-colors ${
+                            active ? "text-amber-400" : "text-slate-200"
+                          }`}
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <p className="text-xs font-bold text-amber-600">
+                  Selected Rating: ★ {returnRating} / 5
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Write a Review (Optional - shown on Home Page)
+                </label>
+                <textarea
+                  rows={3}
+                  value={returnReview}
+                  onChange={(e) => setReturnReview(e.target.value)}
+                  placeholder="Share your reading experience with other BookSphere members..."
+                  className="w-full px-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-purple-500 text-xs text-slate-800 resize-none"
+                />
+              </div>
+
+              <div className="pt-2 flex items-center justify-end gap-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setReturnModalItem(null)}
+                  className="px-4 py-2 rounded-xl text-slate-600 font-semibold text-sm hover:bg-slate-100 transition cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={returningId === returnModalItem._id}
+                  className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow transition disabled:opacity-50 cursor-pointer"
+                >
+                  {returningId === returnModalItem._id ? "Submitting..." : "Confirm Return & Rate"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
     </div>
   );
 };
