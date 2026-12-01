@@ -20,13 +20,28 @@ if (process.env.NODE_ENV !== "production") {
 
 const db = client.db();
 
+const vercelProdUrl = process.env.VERCEL_PROJECT_PRODUCTION_URL
+  ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+  : "";
+const vercelPreviewUrl = process.env.VERCEL_URL
+  ? `https://${process.env.VERCEL_URL}`
+  : "";
+
+const envAuthUrl = process.env.BETTER_AUTH_URL || process.env.NEXT_PUBLIC_APP_URL || "";
+const resolvedBaseURL =
+  process.env.VERCEL && (!envAuthUrl || envAuthUrl.includes("localhost"))
+    ? vercelProdUrl || vercelPreviewUrl || "http://localhost:3000"
+    : envAuthUrl || vercelProdUrl || vercelPreviewUrl || "http://localhost:3000";
+
 export const auth = betterAuth({
+  baseURL: resolvedBaseURL,
   database: mongodbAdapter(db),
   trustedOrigins: [
     "http://localhost:3000",
     "http://localhost:3001",
-    ...(process.env.NEXT_PUBLIC_APP_URL ? [process.env.NEXT_PUBLIC_APP_URL] : []),
-    ...(process.env.VERCEL_URL ? [`https://${process.env.VERCEL_URL}`] : []),
+    ...(envAuthUrl ? [envAuthUrl] : []),
+    ...(vercelProdUrl ? [vercelProdUrl] : []),
+    ...(vercelPreviewUrl ? [vercelPreviewUrl] : []),
     "https://*.vercel.app",
   ],
   emailAndPassword: {
