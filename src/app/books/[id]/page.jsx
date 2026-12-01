@@ -2,7 +2,7 @@
 import React, { useEffect, useState, Suspense } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
 import {
   HiOutlineCalendar,
@@ -17,9 +17,10 @@ import {
 
 function BookDetailContent() {
   const params = useParams();
+  const router = useRouter();
   const id = params?.id;
 
-  const { data: session } = authClient.useSession();
+  const { data: session, isPending: isSessionPending } = authClient.useSession();
   const currentUser = session?.user;
 
   const [book, setBook] = useState(null);
@@ -123,6 +124,11 @@ function BookDetailContent() {
   }, [id]);
 
   const handleOpenModal = () => {
+    if (isSessionPending) return;
+    if (!currentUser) {
+      router.push("/login");
+      return;
+    }
     if (activeBorrow) return;
     setSuccessData(null);
     setFormError(null);
@@ -136,6 +142,10 @@ function BookDetailContent() {
 
   const handleSubmitBorrow = async (e) => {
     e.preventDefault();
+    if (!currentUser) {
+      router.push("/login");
+      return;
+    }
     setSubmitting(true);
     setFormError(null);
 
@@ -310,10 +320,17 @@ function BookDetailContent() {
 
                   <button
                     onClick={handleOpenModal}
-                    className="w-full sm:w-auto px-6 py-3 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white font-bold text-sm shadow-md hover:shadow-lg transition active:scale-95 cursor-pointer flex items-center justify-center gap-2"
+                    disabled={isSessionPending}
+                    className="w-full sm:w-auto px-6 py-3 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white font-bold text-sm shadow-md hover:shadow-lg transition active:scale-95 cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
                   >
                     <HiOutlineCalendar className="w-5 h-5" />
-                    <span>{previouslyReturned ? "Borrow This Book Again" : "Collect / Borrow This Book"}</span>
+                    <span>
+                      {!isSessionPending && !currentUser
+                        ? "Login to Collect / Borrow Book"
+                        : previouslyReturned
+                        ? "Borrow This Book Again"
+                        : "Collect / Borrow This Book"}
+                    </span>
                   </button>
                 </div>
               )}
