@@ -78,12 +78,34 @@ const LoginPage = () => {
 
   const handleGoogleLogin = async () => {
     setMessage(null);
+    const ua = typeof navigator !== "undefined" ? navigator.userAgent || "" : "";
+    if (/FBAN|FBAV|Instagram|Line|MicroMessenger|Snapchat|WhatsApp/i.test(ua)) {
+      setMessage({
+        type: "error",
+        text: "Google login is blocked inside in-app browsers. Please open this link in Chrome or Safari.",
+      });
+      return;
+    }
+
     setIsGoogleLoading(true);
     try {
-      await authClient.signIn.social({
+      const { data, error } = await authClient.signIn.social({
         provider: "google",
         callbackURL: "/",
       });
+
+      if (error) {
+        setMessage({
+          type: "error",
+          text: error.message || "Google sign-in failed. Please try again.",
+        });
+        setIsGoogleLoading(false);
+        return;
+      }
+
+      if (data?.url) {
+        window.location.assign(data.url);
+      }
     } catch (err) {
       console.error("Google login error:", err);
       setMessage({

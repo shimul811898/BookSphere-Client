@@ -33,17 +33,38 @@ const resolvedBaseURL =
     ? vercelProdUrl || vercelPreviewUrl || "http://localhost:3000"
     : envAuthUrl || vercelProdUrl || vercelPreviewUrl || "http://localhost:3000";
 
+const isProd = Boolean(process.env.VERCEL || process.env.NODE_ENV === "production");
+
 export const auth = betterAuth({
   baseURL: resolvedBaseURL,
   database: mongodbAdapter(db),
-  trustedOrigins: [
-    "http://localhost:3000",
-    "http://localhost:3001",
-    ...(envAuthUrl ? [envAuthUrl] : []),
-    ...(vercelProdUrl ? [vercelProdUrl] : []),
-    ...(vercelPreviewUrl ? [vercelPreviewUrl] : []),
-    "https://*.vercel.app",
-  ],
+  trustedOrigins: async (request) => {
+    const origins = [
+      "http://localhost:3000",
+      "http://localhost:3001",
+      "https://*.vercel.app",
+      ...(envAuthUrl ? [envAuthUrl] : []),
+      ...(vercelProdUrl ? [vercelProdUrl] : []),
+      ...(vercelPreviewUrl ? [vercelPreviewUrl] : []),
+    ];
+    const reqOrigin = request?.headers?.get("origin");
+    if (reqOrigin) origins.push(reqOrigin);
+    const reqHost = request?.headers?.get("x-forwarded-host") || request?.headers?.get("host");
+    const reqProto = request?.headers?.get("x-forwarded-proto") || (isProd ? "https" : "http");
+    if (reqHost) origins.push(`${reqProto}://${reqHost}`);
+    return Array.from(new Set(origins));
+  },
+  account: {
+    skipStateCookieCheck: true,
+  },
+  advanced: {
+    useSecureCookies: isProd,
+    defaultCookieAttributes: {
+      sameSite: "lax",
+      secure: isProd,
+      path: "/",
+    },
+  },
   emailAndPassword: {
     enabled: true,
   },
