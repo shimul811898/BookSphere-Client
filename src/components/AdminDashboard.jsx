@@ -3,13 +3,12 @@ import React, { useState, useEffect } from "react";
 import Image from "next/image";
 import { authClient } from "@/lib/auth-client";
 import {
-  UserPlus,
+  UserCheck,
   Users,
   BookPlus,
   Library,
   BookUp,
   BookDown,
-  History,
   UserCog,
   MessageSquareQuote,
   Eye,
@@ -37,23 +36,16 @@ export default function AdminDashboard({ user }) {
   const [activeSection, setActiveSection] = useState("dashboard");
   const [books, setBooks] = useState([]);
   const [members, setMembers] = useState([]);
+  const [collectors, setCollectors] = useState([]);
   const [borrows, setBorrows] = useState([]);
   const [reviews, setReviews] = useState([]);
+  const [issuedFilter, setIssuedFilter] = useState("overdue");
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState(null);
 
   // Edit Profile form
   const [editName, setEditName] = useState(user?.name || "");
   const [editImage, setEditImage] = useState(user?.image || "");
-
-  // Add Member form
-  const [memberForm, setMemberForm] = useState({
-    name: "",
-    email: "",
-    phone: "",
-    memberId: "",
-    department: "",
-  });
 
   // Add Book form
   const [bookForm, setBookForm] = useState({
@@ -111,13 +103,23 @@ export default function AdminDashboard({ user }) {
     }
   };
 
+  const loadCollectors = async () => {
+    setLoading(true);
+    try {
+      const res = await apiFetch("/admin/collectors");
+      if (res.ok) setCollectors(await res.json());
+    } finally {
+      setLoading(false);
+    }
+  };
+
   useEffect(() => {
     if (activeSection === "view-books") loadBooks();
     if (activeSection === "view-members") loadMembers();
+    if (activeSection === "book-collectors") loadCollectors();
     if (
       activeSection === "issued-books" ||
-      activeSection === "returned-books" ||
-      activeSection === "book-history"
+      activeSection === "returned-books"
     ) {
       loadBorrows();
     }
@@ -145,29 +147,6 @@ export default function AdminDashboard({ user }) {
     } catch (err) {
       console.error(err);
       showNotice("error", "Failed to update profile. Please try again.");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleAddMember = async (e) => {
-    e.preventDefault();
-    setLoading(true);
-    try {
-      const res = await apiFetch("/admin/members", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(memberForm),
-      });
-      const data = await res.json();
-      if (res.ok) {
-        showNotice("success", "Member added successfully!");
-        setMemberForm({ name: "", email: "", phone: "", memberId: "", department: "" });
-      } else {
-        showNotice("error", data.message || "Failed to add member");
-      }
-    } catch {
-      showNotice("error", "Server connection error");
     } finally {
       setLoading(false);
     }
@@ -268,10 +247,10 @@ export default function AdminDashboard({ user }) {
 
   const tiles = [
     {
-      id: "add-members",
-      title: "Add Members",
+      id: "book-collectors",
+      title: "Book Collectors",
       bg: "bg-[#9c9ee0] hover:bg-[#8e90d8]",
-      icon: UserPlus,
+      icon: UserCheck,
     },
     {
       id: "view-members",
@@ -304,12 +283,6 @@ export default function AdminDashboard({ user }) {
       icon: BookDown,
     },
     {
-      id: "book-history",
-      title: "Book History",
-      bg: "bg-[#5f7b67] hover:bg-[#526d5a]",
-      icon: History,
-    },
-    {
       id: "edit-profile",
       title: "Edit Profile",
       bg: "bg-[#7b9263] hover:bg-[#6d8356]",
@@ -325,19 +298,26 @@ export default function AdminDashboard({ user }) {
 
   const sectionLabelMap = {
     dashboard: "Dashboard",
-    "add-members": "Add Members",
+    "book-collectors": "Book Collectors",
     "view-members": "View Members",
     "add-books": "Add Books",
     "view-books": "View Books",
     "issued-books": "Issued Books",
     "returned-books": "Returned Books",
-    "book-history": "Book History",
     "edit-profile": "Edit Profile",
     "user-reviews": "User Reviews",
   };
 
+  const todayStr = new Date().toISOString().split("T")[0];
   const issuedList = borrows.filter((b) => b.status !== "Returned");
+  const overdueList = issuedList.filter((b) => b.returnDate && b.returnDate < todayStr);
   const returnedList = borrows.filter((b) => b.status === "Returned");
+
+  const getOverdueDays = (returnDate) => {
+    if (!returnDate || returnDate >= todayStr) return 0;
+    const diffMs = new Date(todayStr).getTime() - new Date(returnDate).getTime();
+    return Math.max(1, Math.floor(diffMs / (1000 * 60 * 60 * 24)));
+  };
 
   return (
     <div className="min-h-screen bg-[#e6e6e6] py-6 px-4 sm:px-8">
@@ -387,7 +367,7 @@ export default function AdminDashboard({ user }) {
 
         {/* Main Tiles Grid */}
         {activeSection === "dashboard" ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-5">
             {tiles.map((tile) => {
               const Icon = tile.icon;
               return (
@@ -423,72 +403,90 @@ export default function AdminDashboard({ user }) {
               </span>
             </div>
 
-            {/* ADD MEMBERS */}
-            {activeSection === "add-members" && (
-              <form onSubmit={handleAddMember} className="max-w-xl space-y-4">
-                <h2 className="text-xl font-bold text-slate-800">Add New Library Member</h2>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Full Name *</label>
-                    <input
-                      type="text"
-                      required
-                      value={memberForm.name}
-                      onChange={(e) => setMemberForm({ ...memberForm, name: e.target.value })}
-                      placeholder="e.g. Rahim Uddin"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-sm text-slate-800"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Email *</label>
-                    <input
-                      type="email"
-                      required
-                      value={memberForm.email}
-                      onChange={(e) => setMemberForm({ ...memberForm, email: e.target.value })}
-                      placeholder="member@gmail.com"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-sm text-slate-800"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Phone</label>
-                    <input
-                      type="tel"
-                      value={memberForm.phone}
-                      onChange={(e) => setMemberForm({ ...memberForm, phone: e.target.value })}
-                      placeholder="017XXXXXXXX"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-sm text-slate-800"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Member ID</label>
-                    <input
-                      type="text"
-                      value={memberForm.memberId}
-                      onChange={(e) => setMemberForm({ ...memberForm, memberId: e.target.value })}
-                      placeholder="LIB-2026-01"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-sm text-slate-800"
-                    />
-                  </div>
-                </div>
+            {/* BOOK COLLECTORS */}
+            {activeSection === "book-collectors" && (
+              <div className="space-y-4">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Department</label>
-                  <input
-                    type="text"
-                    value={memberForm.department}
-                    onChange={(e) => setMemberForm({ ...memberForm, department: e.target.value })}
-                    placeholder="e.g. Computer Science"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-sm text-slate-800"
-                  />
+                  <h2 className="text-xl font-bold text-slate-800">
+                    Members Who Collected Books ({collectors.length})
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Complete list of members who have borrowed books from the library.
+                  </p>
                 </div>
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="px-6 py-2.5 rounded-xl bg-[#6b3fa0] hover:bg-[#593287] text-white font-bold text-sm cursor-pointer disabled:opacity-50"
-                >
-                  {loading ? "Adding..." : "Add Member"}
-                </button>
-              </form>
+
+                {loading ? (
+                  <p className="text-sm text-slate-500">Loading collectors...</p>
+                ) : collectors.length === 0 ? (
+                  <div className="p-8 bg-slate-50 rounded-2xl border border-slate-200 text-center text-sm text-slate-500">
+                    No members have collected any books yet.
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    {collectors.map((col, idx) => (
+                      <div
+                        key={col.userEmail || idx}
+                        className="p-5 rounded-2xl border border-slate-200 bg-slate-50/70 space-y-3"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="flex items-center gap-3">
+                            <div className="w-10 h-10 rounded-full bg-purple-100 text-purple-700 font-bold flex items-center justify-center text-sm">
+                              {col.userName?.[0]?.toUpperCase() || "U"}
+                            </div>
+                            <div>
+                              <h3 className="font-bold text-slate-900 text-sm">{col.userName}</h3>
+                              <p className="text-xs text-slate-500">
+                                {col.userEmail} &bull; Phone: {col.phone} &bull; ID: {col.memberId}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2 text-xs font-bold">
+                            <span className="px-3 py-1 rounded-full bg-purple-100 text-purple-700">
+                              Total Collected: {col.totalCollected}
+                            </span>
+                            <span className="px-3 py-1 rounded-full bg-amber-100 text-amber-800">
+                              Active: {col.activeCount}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-2 border-t border-slate-200/80">
+                          {col.books.map((b) => (
+                            <div
+                              key={b._id}
+                              className="p-3 rounded-xl bg-white border border-slate-200 text-xs flex flex-col justify-between gap-1.5"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <span className="font-bold text-slate-800 line-clamp-1">
+                                  {b.bookTitle}
+                                </span>
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                                    b.status === "Returned"
+                                      ? "bg-emerald-100 text-emerald-700"
+                                      : "bg-red-100 text-red-700"
+                                  }`}
+                                >
+                                  {b.status}
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-slate-500 flex justify-between">
+                                <span>Collected: {b.borrowDate}</span>
+                                <span>
+                                  {b.status === "Returned"
+                                    ? `Returned: ${b.returnedAt || b.returnDate}`
+                                    : `Due: ${b.returnDate}`}
+                                </span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             )}
 
             {/* VIEW MEMBERS */}
@@ -687,22 +685,64 @@ export default function AdminDashboard({ user }) {
               </div>
             )}
 
-            {/* ISSUED BOOKS / RETURNED BOOKS / BOOK HISTORY */}
+            {/* ISSUED BOOKS / RETURNED BOOKS */}
             {(activeSection === "issued-books" ||
-              activeSection === "returned-books" ||
-              activeSection === "book-history") && (
+              activeSection === "returned-books") && (
               <div className="space-y-4">
-                <h2 className="text-xl font-bold text-slate-800">
-                  {sectionLabelMap[activeSection]} (
-                  {activeSection === "issued-books"
-                    ? issuedList.length
-                    : activeSection === "returned-books"
-                    ? returnedList.length
-                    : borrows.length}
-                  )
-                </h2>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-xl font-bold text-slate-800">
+                      {sectionLabelMap[activeSection]} (
+                      {activeSection === "issued-books"
+                        ? issuedFilter === "overdue"
+                          ? overdueList.length
+                          : issuedList.length
+                        : returnedList.length}
+                      )
+                    </h2>
+                    {activeSection === "issued-books" && (
+                      <p className="text-xs text-slate-500">
+                        {issuedFilter === "overdue"
+                          ? "Members whose return date has passed and haven't returned the book yet."
+                          : "All currently borrowed books."}
+                      </p>
+                    )}
+                  </div>
+
+                  {activeSection === "issued-books" && (
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => setIssuedFilter("overdue")}
+                        className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                          issuedFilter === "overdue"
+                            ? "bg-red-600 text-white shadow-sm"
+                            : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                        }`}
+                      >
+                        Date Over / Overdue ({overdueList.length})
+                      </button>
+                      <button
+                        onClick={() => setIssuedFilter("all")}
+                        className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                          issuedFilter === "all"
+                            ? "bg-[#6b3fa0] text-white shadow-sm"
+                            : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                        }`}
+                      >
+                        All Issued ({issuedList.length})
+                      </button>
+                    </div>
+                  )}
+                </div>
+
                 {loading ? (
                   <p className="text-sm text-slate-500">Loading records...</p>
+                ) : activeSection === "issued-books" &&
+                  issuedFilter === "overdue" &&
+                  overdueList.length === 0 ? (
+                  <div className="p-8 bg-emerald-50/70 rounded-2xl border border-emerald-200 text-center text-sm font-semibold text-emerald-800">
+                    No overdue books! All members are within their return due dates.
+                  </div>
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="w-full text-left border-collapse text-sm">
@@ -711,6 +751,7 @@ export default function AdminDashboard({ user }) {
                           <th className="py-3 px-3">Book Title</th>
                           <th className="py-3 px-3">Member Name</th>
                           <th className="py-3 px-3">Email</th>
+                          {activeSection === "issued-books" && <th className="py-3 px-3">Phone</th>}
                           <th className="py-3 px-3">Collected</th>
                           <th className="py-3 px-3">Due / Returned</th>
                           <th className="py-3 px-3">Status</th>
@@ -719,42 +760,62 @@ export default function AdminDashboard({ user }) {
                       </thead>
                       <tbody>
                         {(activeSection === "issued-books"
-                          ? issuedList
-                          : activeSection === "returned-books"
-                          ? returnedList
-                          : borrows
-                        ).map((item) => (
-                          <tr key={item._id} className="border-b border-slate-100 hover:bg-slate-50">
-                            <td className="py-3 px-3 font-semibold text-slate-800">{item.bookTitle}</td>
-                            <td className="py-3 px-3 text-slate-700">{item.userName}</td>
-                            <td className="py-3 px-3 text-slate-500 text-xs">{item.userEmail}</td>
-                            <td className="py-3 px-3 text-slate-600">{item.borrowDate}</td>
-                            <td className="py-3 px-3 font-semibold text-red-600">
-                              {item.status === "Returned" ? item.returnedAt || item.returnDate : item.returnDate}
-                            </td>
-                            <td className="py-3 px-3">
-                              <span
-                                className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
-                                  item.status === "Returned"
-                                    ? "bg-slate-200 text-slate-700"
-                                    : "bg-red-100 text-red-700"
-                                }`}
-                              >
-                                {item.status || "Borrowed"}
-                              </span>
-                            </td>
-                            {activeSection === "issued-books" && (
-                              <td className="py-3 px-3 text-right">
-                                <button
-                                  onClick={() => handleMarkReturned(item._id)}
-                                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
-                                >
-                                  Mark Returned
-                                </button>
+                          ? issuedFilter === "overdue"
+                            ? overdueList
+                            : issuedList
+                          : returnedList
+                        ).map((item) => {
+                          const overdueDays =
+                            item.status !== "Returned" ? getOverdueDays(item.returnDate) : 0;
+                          return (
+                            <tr
+                              key={item._id}
+                              className={`border-b border-slate-100 hover:bg-slate-50 ${
+                                overdueDays > 0 ? "bg-red-50/40" : ""
+                              }`}
+                            >
+                              <td className="py-3 px-3 font-semibold text-slate-800">{item.bookTitle}</td>
+                              <td className="py-3 px-3 text-slate-700">{item.userName}</td>
+                              <td className="py-3 px-3 text-slate-500 text-xs">{item.userEmail}</td>
+                              {activeSection === "issued-books" && (
+                                <td className="py-3 px-3 text-slate-600 text-xs">{item.phone || "-"}</td>
+                              )}
+                              <td className="py-3 px-3 text-slate-600">{item.borrowDate}</td>
+                              <td className="py-3 px-3 font-semibold text-red-600">
+                                {item.status === "Returned"
+                                  ? item.returnedAt || item.returnDate
+                                  : item.returnDate}
                               </td>
-                            )}
-                          </tr>
-                        ))}
+                              <td className="py-3 px-3">
+                                {overdueDays > 0 ? (
+                                  <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-red-100 text-red-700 whitespace-nowrap">
+                                    Overdue ({overdueDays}d)
+                                  </span>
+                                ) : (
+                                  <span
+                                    className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                                      item.status === "Returned"
+                                        ? "bg-slate-200 text-slate-700"
+                                        : "bg-amber-100 text-amber-800"
+                                    }`}
+                                  >
+                                    {item.status || "Borrowed"}
+                                  </span>
+                                )}
+                              </td>
+                              {activeSection === "issued-books" && (
+                                <td className="py-3 px-3 text-right">
+                                  <button
+                                    onClick={() => handleMarkReturned(item._id)}
+                                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer whitespace-nowrap"
+                                  >
+                                    Mark Returned
+                                  </button>
+                                </td>
+                              )}
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
