@@ -9,7 +9,6 @@ import {
   HiOutlineUser,
   HiOutlineMail,
   HiOutlinePhone,
-  HiOutlineIdentification,
   HiOutlineCheckCircle,
   HiOutlineX,
   HiOutlineExclamationCircle,
@@ -44,7 +43,6 @@ function BookDetailContent() {
     userName: "",
     userEmail: "",
     phone: "",
-    memberId: "",
     borrowDate: today,
     returnDate: defaultReturnDate,
     notes: "",
@@ -393,11 +391,15 @@ function BookDetailContent() {
                     <span className="text-slate-500">Collection Date:</span>
                     <span className="font-bold text-slate-800">{successData.borrowDate}</span>
                   </div>
-                  <div className="flex justify-between py-1">
+                  <div className="flex justify-between py-1 border-b border-purple-100">
                     <span className="text-slate-500 font-bold text-purple-800">Must Return By:</span>
                     <span className="font-extrabold text-red-600 text-sm">
                       {successData.returnDate}
                     </span>
+                  </div>
+                  <div className="flex justify-between py-1">
+                    <span className="text-slate-500">Late Return Fee:</span>
+                    <span className="font-bold text-amber-700">৳20 / day after due date</span>
                   </div>
                 </div>
 
@@ -466,20 +468,6 @@ function BookDetailContent() {
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center gap-1.5">
-                    <HiOutlineIdentification className="w-4 h-4 text-purple-600" />
-                    Library Member / Student ID (Optional)
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. LIB-2026-042"
-                    value={formData.memberId}
-                    onChange={(e) => setFormData({ ...formData, memberId: e.target.value })}
-                    className="w-full px-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-purple-500 text-sm text-slate-800"
-                  />
-                </div>
-
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 bg-purple-50/60 rounded-2xl border border-purple-100">
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1">
@@ -507,6 +495,10 @@ function BookDetailContent() {
                       className="w-full px-3 py-2 rounded-xl border border-purple-300 bg-white text-xs font-bold text-red-600 focus:outline-none focus:ring-2 focus:ring-purple-500"
                     />
                   </div>
+                </div>
+
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-800 font-medium leading-relaxed">
+                  <span className="font-bold">Late Return Policy:</span> If the book is not returned on or before the due date, an extra fee of <span className="font-bold text-red-700">৳20 per day</span> will be charged.
                 </div>
 
                 <div>

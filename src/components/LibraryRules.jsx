@@ -93,7 +93,7 @@ const LibraryRules = () => {
               Choose Return Date
             </h3>
             <p className="text-slate-500 text-sm sm:text-base leading-relaxed font-medium">
-              Pick your preferred return date when collecting a book and track your due dates privately in your dashboard.
+              Pick your preferred return date when collecting a book and return it on time—overdue books incur a late fee of ৳20 per day.
             </p>
           </div>
           <div className="absolute bottom-0 left-1/2 -translate-x-1/2 w-0 h-[4px] rounded-full bg-emerald-500 group-hover:w-1/3 transition-all duration-300" />

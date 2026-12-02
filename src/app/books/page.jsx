@@ -154,12 +154,27 @@ function BooksItemContent() {
       result.sort((a, b) => (a.title || "").localeCompare(b.title || ""));
     } else if (sortBy === "stock-desc") {
       result.sort((a, b) => Number(b.stock ?? 0) - Number(a.stock ?? 0));
-    } else if (sortBy === "rating-desc") {
-      result.sort((a, b) => Number(b.rating || 0) - Number(a.rating || 0));
+    } else if (sortBy === "rating-desc" || sortBy === "default") {
+      result.sort((a, b) => {
+        const aHasClientRating = Number(a.ratingCount || 0) > 0 ? 1 : 0;
+        const bHasClientRating = Number(b.ratingCount || 0) > 0 ? 1 : 0;
+        if (bHasClientRating !== aHasClientRating) {
+          return bHasClientRating - aHasClientRating;
+        }
+        const ratingDiff = Number(b.rating || 0) - Number(a.rating || 0);
+        if (ratingDiff !== 0) return ratingDiff;
+        return Number(b.ratingCount || 0) - Number(a.ratingCount || 0);
+      });
     }
 
     return result;
   }, [books, selectedCategory, searchTerm, sortBy]);
+
+  const isDefaultTopView =
+    !searchTerm.trim() && selectedCategory === "All" && sortBy === "default";
+  const displayedBooks = isDefaultTopView
+    ? filteredBooks.slice(0, 12)
+    : filteredBooks;
 
   const handleResetFilters = () => {
     setSearchTerm("");
@@ -258,9 +273,10 @@ function BooksItemContent() {
 
         </div>
 
-        <div className="flex items-center justify-between px-2 text-xs font-semibold text-slate-500">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-2 text-xs font-semibold text-slate-500">
           <span>
-            Showing <strong className="text-slate-800">{filteredBooks.length}</strong> of {books.length} books
+            Showing <strong className="text-slate-800">{displayedBooks.length}</strong> of {books.length} books
+            {isDefaultTopView && books.length > 12 ? " (Top client-rated — search to view all)" : ""}
           </span>
           {selectedCategory !== "All" && (
             <span className="text-purple-600">Category: {selectedCategory}</span>
@@ -279,7 +295,7 @@ function BooksItemContent() {
           </div>
         )}
 
-        {!loading && !error && filteredBooks.length === 0 && (
+        {!loading && !error && displayedBooks.length === 0 && (
           <div className="bg-white rounded-3xl p-12 text-center border border-slate-100 shadow-sm max-w-md mx-auto space-y-4">
             <div className="w-14 h-14 bg-purple-50 text-purple-600 rounded-2xl flex items-center justify-center mx-auto text-2xl font-bold">
               🔍
@@ -299,9 +315,9 @@ function BooksItemContent() {
           </div>
         )}
 
-        {!loading && !error && filteredBooks.length > 0 && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
-            {filteredBooks.map((book) => (
+        {!loading && !error && displayedBooks.length > 0 && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+            {displayedBooks.map((book) => (
               <div
                 key={book._id || book.title}
                 className="group bg-white/45 backdrop-blur-xl rounded-3xl overflow-hidden border border-white/75 shadow-[0_8px_32px_rgba(147,51,234,0.08)] hover:shadow-[0_14px_40px_rgba(147,51,234,0.16)] hover:bg-white/60 hover:-translate-y-1 transition-all duration-300 flex flex-col justify-between"

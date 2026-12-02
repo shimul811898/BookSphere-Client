@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { authClient } from "@/lib/auth-client";
 import AdminDashboard from "@/components/AdminDashboard";
+import ImagePickerField from "@/components/ImagePickerField";
 import {
   HiOutlineUser,
   HiOutlinePencilAlt,
@@ -27,6 +28,7 @@ const DashboardPage = () => {
   const [editName, setEditName] = useState("");
   const [editImage, setEditImage] = useState("");
   const [isUpdating, setIsUpdating] = useState(false);
+  const [profileError, setProfileError] = useState("");
 
   // Private collected books state
   const [collectedBooks, setCollectedBooks] = useState([]);
@@ -114,8 +116,9 @@ const DashboardPage = () => {
       const result = await res.json();
       if (res.ok) {
         setReturnModalItem(null);
-        setToastMessage(`Book returned with ★ ${returnRating}/5 rating!`);
-        setTimeout(() => setToastMessage(null), 3500);
+        const feeText = result.lateFee > 0 ? ` (Late Fee: ৳${result.lateFee})` : "";
+        setToastMessage(`Book returned with ★ ${returnRating}/5 rating!${feeText}`);
+        setTimeout(() => setToastMessage(null), 4000);
         await fetchMyBorrows();
       } else {
         alert(result.message || "Failed to return book");
@@ -131,26 +134,34 @@ const DashboardPage = () => {
   const handleOpenEdit = () => {
     setEditName(user?.name || "");
     setEditImage(user?.image || "");
+    setProfileError("");
     setIsEditModalOpen(true);
   };
 
   const handleUpdateProfile = async (e) => {
     e.preventDefault();
+    setProfileError("");
     setIsUpdating(true);
 
     try {
       if (typeof authClient.updateUser === "function") {
-        await authClient.updateUser({
+        const res = await authClient.updateUser({
           name: editName,
           image: editImage,
         });
+        if (res?.error) {
+          setProfileError(res.error.message || "Failed to update profile. Please try again.");
+          return;
+        }
       }
+      setIsEditModalOpen(false);
+      setToastMessage("Profile updated successfully!");
       setTimeout(() => {
-        setIsEditModalOpen(false);
         window.location.reload();
-      }, 700);
+      }, 600);
     } catch (err) {
       console.error(err);
+      setProfileError("Failed to update profile. Please try again.");
     } finally {
       setIsUpdating(false);
     }
@@ -165,9 +176,27 @@ const DashboardPage = () => {
     }
   };
 
+  const LATE_FEE_PER_DAY = 20;
+
+  const getBorrowFeeInfo = (item) => {
+    if (typeof item.lateFee === "number" && typeof item.overdueDays === "number") {
+      return { overdueDays: item.overdueDays, lateFee: item.lateFee };
+    }
+    const todayStr = new Date().toISOString().split("T")[0];
+    const refDate = item.status === "Returned" ? item.returnedAt || todayStr : todayStr;
+    if (!item.returnDate || item.returnDate >= refDate) {
+      return { overdueDays: 0, lateFee: 0 };
+    }
+    const diffMs = new Date(refDate).getTime() - new Date(item.returnDate).getTime();
+    const overdueDays = Math.max(1, Math.floor(diffMs / (1000 * 60 * 60 * 24)));
+    return { overdueDays, lateFee: overdueDays * LATE_FEE_PER_DAY };
+  };
+
   // Filtered books
   const activeBorrows = collectedBooks.filter((b) => b.status !== "Returned");
   const returnedBorrows = collectedBooks.filter((b) => b.status === "Returned");
+  const overdueBorrows = activeBorrows.filter((b) => getBorrowFeeInfo(b).overdueDays > 0);
+  const totalPendingFee = overdueBorrows.reduce((sum, b) => sum + getBorrowFeeInfo(b).lateFee, 0);
 
   const displayedBooks =
     activeTab === "active"
@@ -312,6 +341,29 @@ const DashboardPage = () => {
                 </Link>
               </div>
 
+              {/* Overdue Late Fee Warning */}
+              {overdueBorrows.length > 0 && (
+                <div className="bg-red-50 border border-red-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-start gap-3">
+                    <div className="p-2 rounded-xl bg-red-100 text-red-600 shrink-0">
+                      <HiOutlineClock className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <p className="text-sm font-bold text-red-800">
+                        Late Return Fee Applicable ({overdueBorrows.length} overdue {overdueBorrows.length === 1 ? "book" : "books"})
+                      </p>
+                      <p className="text-xs text-red-700 mt-0.5">
+                        Books kept past the due date incur ৳{LATE_FEE_PER_DAY}/day. Return soon to stop additional fees.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="px-4 py-2 rounded-xl bg-white border border-red-200 text-center shrink-0">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-red-500">Pending Late Fee</p>
+                    <p className="text-lg font-extrabold text-red-700">৳{totalPendingFee}</p>
+                  </div>
+                </div>
+              )}
+
               {/* Filter Tabs */}
               <div className="flex flex-wrap items-center gap-2">
                 <button
@@ -379,12 +431,18 @@ const DashboardPage = () => {
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
                   {displayedBooks.map((item) => {
                     const isReturned = item.status === "Returned";
+                    const { overdueDays, lateFee } = getBorrowFeeInfo(item);
+                    const isOverdue = !isReturned && overdueDays > 0;
 
                     return (
                       <div
                         key={item._id}
                         className={`bg-white rounded-2xl p-5 border shadow-sm hover:shadow-md transition flex flex-col justify-between space-y-4 ${
-                          isReturned ? "border-slate-200 bg-slate-50/50 opacity-85" : "border-slate-100"
+                          isReturned
+                            ? "border-slate-200 bg-slate-50/50 opacity-85"
+                            : isOverdue
+                            ? "border-red-200 bg-red-50/20"
+                            : "border-slate-100"
                         }`}
                       >
                         <div className="flex gap-4 items-start">
@@ -411,10 +469,16 @@ const DashboardPage = () => {
                               className={`inline-block px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider ${
                                 isReturned
                                   ? "bg-slate-200 text-slate-700"
+                                  : isOverdue
+                                  ? "bg-red-100 text-red-700"
                                   : "bg-emerald-100 text-emerald-800"
                               }`}
                             >
-                              {isReturned ? "Returned" : "Active Borrow"}
+                              {isReturned
+                                ? "Returned"
+                                : isOverdue
+                                ? `Overdue (${overdueDays}d)`
+                                : "Active Borrow"}
                             </span>
                             <h4 className="font-bold text-slate-800 text-sm line-clamp-2" title={item.bookTitle}>
                               {item.bookTitle}
@@ -446,6 +510,12 @@ const DashboardPage = () => {
                                 </span>
                                 <span className="text-xs font-bold">{item.returnedAt || "Completed"}</span>
                               </div>
+                              {lateFee > 0 && (
+                                <div className="flex items-center justify-between text-red-600 font-semibold">
+                                  <span className="text-[11px]">Late Fee ({overdueDays}d late):</span>
+                                  <span className="text-xs font-bold">৳{lateFee}</span>
+                                </div>
+                              )}
                               {item.userRating && (
                                 <div className="flex items-center justify-between text-amber-600 font-semibold">
                                   <span className="text-[11px]">Your Rating:</span>
@@ -454,14 +524,28 @@ const DashboardPage = () => {
                               )}
                             </div>
                           ) : (
-                            <div className="flex items-center justify-between pt-1 border-t border-purple-200/60">
-                              <span className="flex items-center gap-1 text-[11px] font-bold text-purple-900">
-                                <HiOutlineClock className="w-3.5 h-3.5 text-red-500" />
-                                Return By:
-                              </span>
-                              <span className="font-extrabold text-red-600 bg-white px-2 py-0.5 rounded border border-red-200 shadow-2xs">
-                                {item.returnDate}
-                              </span>
+                            <div className="space-y-1.5 pt-1 border-t border-purple-200/60">
+                              <div className="flex items-center justify-between">
+                                <span className="flex items-center gap-1 text-[11px] font-bold text-purple-900">
+                                  <HiOutlineClock className="w-3.5 h-3.5 text-red-500" />
+                                  Return By:
+                                </span>
+                                <span className="font-extrabold text-red-600 bg-white px-2 py-0.5 rounded border border-red-200 shadow-2xs">
+                                  {item.returnDate}
+                                </span>
+                              </div>
+                              {isOverdue ? (
+                                <div className="flex items-center justify-between bg-red-100/80 text-red-700 px-2.5 py-1 rounded-lg">
+                                  <span className="text-[11px] font-bold">
+                                    Late Fee ({overdueDays}d × ৳{LATE_FEE_PER_DAY}):
+                                  </span>
+                                  <span className="text-xs font-extrabold">৳{lateFee}</span>
+                                </div>
+                              ) : (
+                                <p className="text-[10px] text-slate-500 text-right">
+                                  Late fee: ৳{LATE_FEE_PER_DAY}/day after due date
+                                </p>
+                              )}
                             </div>
                           )}
                         </div>
@@ -522,6 +606,12 @@ const DashboardPage = () => {
             </div>
 
             <form onSubmit={handleUpdateProfile} className="space-y-4">
+              {profileError && (
+                <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded-xl text-xs font-semibold">
+                  {profileError}
+                </div>
+              )}
+
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
                   Full Name
@@ -536,18 +626,14 @@ const DashboardPage = () => {
                 />
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Profile Photo URL
-                </label>
-                <input
-                  type="url"
-                  value={editImage}
-                  onChange={(e) => setEditImage(e.target.value)}
-                  placeholder="https://example.com/avatar.jpg"
-                  className="w-full px-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-purple-500 text-sm text-slate-800"
-                />
-              </div>
+              <ImagePickerField
+                label="Profile Photo (Gallery or URL)"
+                value={editImage}
+                onChange={setEditImage}
+                preset="avatar"
+                previewShape="circle"
+                urlPlaceholder="https://example.com/avatar.jpg"
+              />
 
               <div className="pt-2 flex items-center justify-end gap-3">
                 <button
@@ -588,6 +674,21 @@ const DashboardPage = () => {
             </div>
 
             <form onSubmit={handleReturnBook} className="space-y-5">
+              {getBorrowFeeInfo(returnModalItem).lateFee > 0 && (
+                <div className="p-3.5 rounded-2xl bg-red-50 border border-red-200 text-red-800 space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold">Overdue Late Fee</span>
+                    <span className="text-sm font-extrabold text-red-700">
+                      ৳{getBorrowFeeInfo(returnModalItem).lateFee}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-red-700">
+                    Due date was <span className="font-bold">{returnModalItem.returnDate}</span> (
+                    {getBorrowFeeInfo(returnModalItem).overdueDays} day(s) overdue @ ৳{LATE_FEE_PER_DAY}/day).
+                  </p>
+                </div>
+              )}
+
               <div className="text-center space-y-3 py-2">
                 <p className="text-sm font-semibold text-slate-700">
                   How would you rate this book?

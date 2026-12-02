@@ -2,6 +2,7 @@
 import React, { useState, useEffect } from "react";
 import Image from "next/image";
 import { authClient } from "@/lib/auth-client";
+import ImagePickerField from "@/components/ImagePickerField";
 import {
   UserCheck,
   Users,
@@ -39,13 +40,21 @@ export default function AdminDashboard({ user }) {
   const [collectors, setCollectors] = useState([]);
   const [borrows, setBorrows] = useState([]);
   const [reviews, setReviews] = useState([]);
-  const [issuedFilter, setIssuedFilter] = useState("overdue");
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState(null);
 
   // Edit Profile form
   const [editName, setEditName] = useState(user?.name || "");
   const [editImage, setEditImage] = useState(user?.image || "");
+
+  const DEFAULT_CATEGORIES = [
+    "Programming",
+    "Fiction",
+    "Self-Help",
+    "Sci-Fi",
+    "History",
+    "General",
+  ];
 
   // Add Book form
   const [bookForm, setBookForm] = useState({
@@ -57,6 +66,15 @@ export default function AdminDashboard({ user }) {
     image: "",
     description: "",
   });
+  const [isCustomCategory, setIsCustomCategory] = useState(false);
+  const [customCategory, setCustomCategory] = useState("");
+
+  const availableCategories = Array.from(
+    new Set([
+      ...DEFAULT_CATEGORIES,
+      ...books.map((b) => (b.category || "").trim()).filter(Boolean),
+    ])
+  );
 
   const showNotice = (type, text) => {
     setNotice({ type, text });
@@ -114,7 +132,7 @@ export default function AdminDashboard({ user }) {
   };
 
   useEffect(() => {
-    if (activeSection === "view-books") loadBooks();
+    if (activeSection === "view-books" || activeSection === "add-books") loadBooks();
     if (activeSection === "view-members") loadMembers();
     if (activeSection === "book-collectors") loadCollectors();
     if (
@@ -135,15 +153,19 @@ export default function AdminDashboard({ user }) {
     setLoading(true);
     try {
       if (typeof authClient.updateUser === "function") {
-        await authClient.updateUser({
+        const res = await authClient.updateUser({
           name: editName,
           image: editImage,
         });
+        if (res?.error) {
+          showNotice("error", res.error.message || "Failed to update profile. Please try again.");
+          return;
+        }
       }
       showNotice("success", "Admin profile updated successfully!");
       setTimeout(() => {
         window.location.reload();
-      }, 800);
+      }, 700);
     } catch (err) {
       console.error(err);
       showNotice("error", "Failed to update profile. Please try again.");
@@ -154,16 +176,30 @@ export default function AdminDashboard({ user }) {
 
   const handleAddBook = async (e) => {
     e.preventDefault();
+    const resolvedCategory = isCustomCategory
+      ? customCategory.trim()
+      : bookForm.category.trim();
+
+    if (!resolvedCategory) {
+      showNotice("error", "Please enter a category name.");
+      return;
+    }
+
     setLoading(true);
     try {
       const res = await apiFetch("/books", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(bookForm),
+        body: JSON.stringify({ ...bookForm, category: resolvedCategory }),
       });
       const data = await res.json();
       if (res.ok) {
         showNotice("success", "Book added to library successfully!");
+        if (data?.data) {
+          setBooks((prev) => [data.data, ...prev]);
+        }
+        setIsCustomCategory(false);
+        setCustomCategory("");
         setBookForm({
           title: "",
           author: "",
@@ -202,9 +238,15 @@ export default function AdminDashboard({ user }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({}),
       });
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        showNotice("success", "Book marked as returned!");
+        const feeNote =
+          data.lateFee > 0
+            ? ` Late fee: ৳${data.lateFee} (${data.overdueDays}d overdue).`
+            : "";
+        showNotice("success", `Book marked as returned!${feeNote}`);
         loadBorrows();
+        loadCollectors();
       }
     } catch {
       showNotice("error", "Failed to return book");
@@ -313,11 +355,31 @@ export default function AdminDashboard({ user }) {
   const overdueList = issuedList.filter((b) => b.returnDate && b.returnDate < todayStr);
   const returnedList = borrows.filter((b) => b.status === "Returned");
 
+  const LATE_FEE_PER_DAY = 20;
+
   const getOverdueDays = (returnDate) => {
     if (!returnDate || returnDate >= todayStr) return 0;
     const diffMs = new Date(todayStr).getTime() - new Date(returnDate).getTime();
     return Math.max(1, Math.floor(diffMs / (1000 * 60 * 60 * 24)));
   };
+
+  const getItemFeeInfo = (item) => {
+    if (typeof item.lateFee === "number" && typeof item.overdueDays === "number") {
+      return { overdueDays: item.overdueDays, lateFee: item.lateFee };
+    }
+    if (item.status === "Returned") {
+      if (!item.returnDate || !item.returnedAt || item.returnDate >= item.returnedAt) {
+        return { overdueDays: 0, lateFee: 0 };
+      }
+      const diffMs = new Date(item.returnedAt).getTime() - new Date(item.returnDate).getTime();
+      const overdueDays = Math.max(1, Math.floor(diffMs / (1000 * 60 * 60 * 24)));
+      return { overdueDays, lateFee: overdueDays * LATE_FEE_PER_DAY };
+    }
+    const overdueDays = getOverdueDays(item.returnDate);
+    return { overdueDays, lateFee: overdueDays * LATE_FEE_PER_DAY };
+  };
+
+  const totalOverdueFee = overdueList.reduce((sum, item) => sum + getItemFeeInfo(item).lateFee, 0);
 
   return (
     <div className="min-h-screen bg-[#e6e6e6] py-6 px-4 sm:px-8">
@@ -341,10 +403,21 @@ export default function AdminDashboard({ user }) {
             </h1>
           </div>
 
-          {/* Right: Breadcrumb */}
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-[#6b3fa0]">
-            <User className="w-3.5 h-3.5" />
-            <span>Admin</span>
+          {/* Right: Breadcrumb & Admin Avatar */}
+          <div className="flex items-center gap-2 text-xs font-semibold text-[#6b3fa0]">
+            {user?.image ? (
+              <Image
+                src={user.image}
+                alt={user?.name || "Admin"}
+                width={28}
+                height={28}
+                unoptimized
+                className="w-7 h-7 rounded-full object-cover border border-purple-300"
+              />
+            ) : (
+              <User className="w-3.5 h-3.5" />
+            )}
+            <span>{user?.name || "Admin"}</span>
             <span>&gt;</span>
             <Gauge className="w-3.5 h-3.5" />
             <span>{sectionLabelMap[activeSection] || "Dashboard"}</span>
@@ -441,13 +514,18 @@ export default function AdminDashboard({ user }) {
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-2 text-xs font-bold">
+                          <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
                             <span className="px-3 py-1 rounded-full bg-purple-100 text-purple-700">
                               Total Collected: {col.totalCollected}
                             </span>
                             <span className="px-3 py-1 rounded-full bg-amber-100 text-amber-800">
                               Active: {col.activeCount}
                             </span>
+                            {(col.totalLateFee || 0) > 0 && (
+                              <span className="px-3 py-1 rounded-full bg-red-100 text-red-700">
+                                Late Fee: ৳{col.totalLateFee}
+                              </span>
+                            )}
                           </div>
                         </div>
 
@@ -479,6 +557,12 @@ export default function AdminDashboard({ user }) {
                                     : `Due: ${b.returnDate}`}
                                 </span>
                               </div>
+                              {(b.lateFee || 0) > 0 && (
+                                <div className="text-[11px] font-bold text-red-600 flex justify-between pt-1 border-t border-slate-100">
+                                  <span>Late Fee ({b.overdueDays}d)</span>
+                                  <span>৳{b.lateFee}</span>
+                                </div>
+                              )}
                             </div>
                           ))}
                         </div>
@@ -557,20 +641,41 @@ export default function AdminDashboard({ user }) {
                       className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-sm text-slate-800"
                     />
                   </div>
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Category</label>
+                  <div className="space-y-2">
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Category (Default or Custom)
+                    </label>
                     <select
-                      value={bookForm.category}
-                      onChange={(e) => setBookForm({ ...bookForm, category: e.target.value })}
+                      value={isCustomCategory ? "__custom__" : bookForm.category}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val === "__custom__") {
+                          setIsCustomCategory(true);
+                        } else {
+                          setIsCustomCategory(false);
+                          setCustomCategory("");
+                          setBookForm({ ...bookForm, category: val });
+                        }
+                      }}
                       className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-sm text-slate-800"
                     >
-                      <option value="Programming">Programming</option>
-                      <option value="Fiction">Fiction</option>
-                      <option value="Self-Help">Self-Help</option>
-                      <option value="Sci-Fi">Sci-Fi</option>
-                      <option value="History">History</option>
-                      <option value="General">General</option>
+                      {availableCategories.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {cat}
+                        </option>
+                      ))}
+                      <option value="__custom__">+ Add Custom Category</option>
                     </select>
+                    {isCustomCategory && (
+                      <input
+                        type="text"
+                        required
+                        value={customCategory}
+                        onChange={(e) => setCustomCategory(e.target.value)}
+                        placeholder="Write custom category (e.g. Islamic, Biography...)"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-purple-300 bg-purple-50/40 text-sm text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-purple-500"
+                      />
+                    )}
                   </div>
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1">Rating (1-5)</label>
@@ -593,14 +698,14 @@ export default function AdminDashboard({ user }) {
                       className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-sm text-slate-800"
                     />
                   </div>
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Cover Image URL</label>
-                    <input
-                      type="url"
+                  <div className="sm:col-span-2">
+                    <ImagePickerField
+                      label="Cover Image (Gallery or URL)"
                       value={bookForm.image}
-                      onChange={(e) => setBookForm({ ...bookForm, image: e.target.value })}
-                      placeholder="https://images.unsplash.com/..."
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-sm text-slate-800"
+                      onChange={(val) => setBookForm({ ...bookForm, image: val })}
+                      preset="cover"
+                      previewShape="cover"
+                      urlPlaceholder="https://images.unsplash.com/..."
                     />
                   </div>
                 </div>
@@ -694,52 +799,29 @@ export default function AdminDashboard({ user }) {
                     <h2 className="text-xl font-bold text-slate-800">
                       {sectionLabelMap[activeSection]} (
                       {activeSection === "issued-books"
-                        ? issuedFilter === "overdue"
-                          ? overdueList.length
-                          : issuedList.length
+                        ? overdueList.length
                         : returnedList.length}
                       )
                     </h2>
                     {activeSection === "issued-books" && (
                       <p className="text-xs text-slate-500">
-                        {issuedFilter === "overdue"
-                          ? "Members whose return date has passed and haven't returned the book yet."
-                          : "All currently borrowed books."}
+                        Members whose return date has passed and haven&apos;t returned the book yet (৳20/day late fee).
                       </p>
                     )}
                   </div>
 
-                  {activeSection === "issued-books" && (
-                    <div className="flex items-center gap-2">
-                      <button
-                        onClick={() => setIssuedFilter("overdue")}
-                        className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
-                          issuedFilter === "overdue"
-                            ? "bg-red-600 text-white shadow-sm"
-                            : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-                        }`}
-                      >
-                        Date Over / Overdue ({overdueList.length})
-                      </button>
-                      <button
-                        onClick={() => setIssuedFilter("all")}
-                        className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
-                          issuedFilter === "all"
-                            ? "bg-[#6b3fa0] text-white shadow-sm"
-                            : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-                        }`}
-                      >
-                        All Issued ({issuedList.length})
-                      </button>
+                  {activeSection === "issued-books" && totalOverdueFee > 0 && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="px-3 py-1.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-extrabold">
+                        Total Pending Fee: ৳{totalOverdueFee}
+                      </span>
                     </div>
                   )}
                 </div>
 
                 {loading ? (
                   <p className="text-sm text-slate-500">Loading records...</p>
-                ) : activeSection === "issued-books" &&
-                  issuedFilter === "overdue" &&
-                  overdueList.length === 0 ? (
+                ) : activeSection === "issued-books" && overdueList.length === 0 ? (
                   <div className="p-8 bg-emerald-50/70 rounded-2xl border border-emerald-200 text-center text-sm font-semibold text-emerald-800">
                     No overdue books! All members are within their return due dates.
                   </div>
@@ -755,23 +837,22 @@ export default function AdminDashboard({ user }) {
                           <th className="py-3 px-3">Collected</th>
                           <th className="py-3 px-3">Due / Returned</th>
                           <th className="py-3 px-3">Status</th>
+                          <th className="py-3 px-3">Late Fee</th>
                           {activeSection === "issued-books" && <th className="py-3 px-3 text-right">Action</th>}
                         </tr>
                       </thead>
                       <tbody>
                         {(activeSection === "issued-books"
-                          ? issuedFilter === "overdue"
-                            ? overdueList
-                            : issuedList
+                          ? overdueList
                           : returnedList
                         ).map((item) => {
-                          const overdueDays =
-                            item.status !== "Returned" ? getOverdueDays(item.returnDate) : 0;
+                          const { overdueDays, lateFee } = getItemFeeInfo(item);
+                          const isActiveOverdue = item.status !== "Returned" && overdueDays > 0;
                           return (
                             <tr
                               key={item._id}
                               className={`border-b border-slate-100 hover:bg-slate-50 ${
-                                overdueDays > 0 ? "bg-red-50/40" : ""
+                                isActiveOverdue ? "bg-red-50/40" : ""
                               }`}
                             >
                               <td className="py-3 px-3 font-semibold text-slate-800">{item.bookTitle}</td>
@@ -787,7 +868,7 @@ export default function AdminDashboard({ user }) {
                                   : item.returnDate}
                               </td>
                               <td className="py-3 px-3">
-                                {overdueDays > 0 ? (
+                                {isActiveOverdue ? (
                                   <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-red-100 text-red-700 whitespace-nowrap">
                                     Overdue ({overdueDays}d)
                                   </span>
@@ -801,6 +882,15 @@ export default function AdminDashboard({ user }) {
                                   >
                                     {item.status || "Borrowed"}
                                   </span>
+                                )}
+                              </td>
+                              <td className="py-3 px-3">
+                                {lateFee > 0 ? (
+                                  <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-red-100 text-red-700 whitespace-nowrap">
+                                    ৳{lateFee} ({overdueDays}d)
+                                  </span>
+                                ) : (
+                                  <span className="text-xs text-slate-400">৳0</span>
                                 )}
                               </td>
                               {activeSection === "issued-books" && (
@@ -840,18 +930,14 @@ export default function AdminDashboard({ user }) {
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-sm text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-purple-500"
                   />
                 </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Profile Photo URL
-                  </label>
-                  <input
-                    type="url"
-                    value={editImage}
-                    onChange={(e) => setEditImage(e.target.value)}
-                    placeholder="https://example.com/avatar.jpg"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-sm text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-purple-500"
-                  />
-                </div>
+                <ImagePickerField
+                  label="Profile Photo (Gallery or URL)"
+                  value={editImage}
+                  onChange={setEditImage}
+                  preset="avatar"
+                  previewShape="circle"
+                  urlPlaceholder="https://example.com/avatar.jpg"
+                />
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
                     Email
